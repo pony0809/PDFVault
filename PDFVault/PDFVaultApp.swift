@@ -11,7 +11,7 @@ struct PDFVaultApp: App {
 }
 
 extension Notification.Name {
-    /// 有新 PDF 從其他 App 進來時通知列表重新讀取
+    /// 有新檔案從其他 App 進來時通知列表重新讀取
     static let pdfVaultDidChange = Notification.Name("pdfVaultDidChange")
 }
 
@@ -49,15 +49,15 @@ struct ContentView: View {
                     }
                     .foregroundStyle(.primary)
                 } footer: {
-                    Text("長按 PDF 或資料夾，可以在共享和私人之間移動。私人區不會出現在「檔案」App，離開 App 後會自動上鎖。")
+                    Text("長按檔案或資料夾，可以在共享和私人之間移動。私人區不會出現在「檔案」App，離開 App 後會自動上鎖。")
                 }
             }
-            .navigationTitle("我的 PDF")
+            .navigationTitle("我的檔案")
             .navigationDestination(for: FolderRef.self) { ref in
                 FolderContentView(folder: ref.url)
             }
-            .navigationDestination(for: PDFRef.self) { pdf in
-                PDFReaderView(pdf: pdf)
+            .navigationDestination(for: FileRef.self) { file in
+                FileViewerView(file: file)
             }
             .onAppear { refreshCount() }
             .refreshable { refreshCount() }
@@ -77,9 +77,9 @@ struct ContentView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .pdfVaultDidChange)) { _ in refreshCount() }
-        // 從其他 App「分享 / 用 PDF 收納打開」的 PDF 一律放進共享區
+        // 從其他 App「分享 / 用 PDF 收納打開」的檔案一律放進共享區
         .onOpenURL { url in
-            guard url.isFileURL, url.pathExtension.lowercased() == "pdf" else { return }
+            guard url.isFileURL else { return }
             if FileStore.isInsideInbox(url) {
                 FileStore.collectInbox()
                 NotificationCenter.default.post(name: .pdfVaultDidChange, object: nil)
@@ -89,7 +89,7 @@ struct ContentView: View {
             guard !FileStore.isSameFolder(url.deletingLastPathComponent(), FileStore.root),
                   !FileStore.isInside(url, FileStore.root) else { return }
             do {
-                try FileStore.importPDF(from: url, into: FileStore.root)
+                try FileStore.importFile(from: url, into: FileStore.root)
                 NotificationCenter.default.post(name: .pdfVaultDidChange, object: nil)
             } catch {
                 openError = "無法匯入「\(url.lastPathComponent)」：\(error.localizedDescription)"
@@ -109,7 +109,7 @@ struct ContentView: View {
 
     private func refreshCount() {
         FileStore.collectInbox()
-        sharedCount = FileStore.pdfCount(in: FileStore.root)
+        sharedCount = FileStore.fileCount(in: FileStore.root)
     }
 
     private func unlockPrivate() {

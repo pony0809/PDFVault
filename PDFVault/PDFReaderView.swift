@@ -1,19 +1,28 @@
 import SwiftUI
 import PDFKit
+import QuickLook
+import QuickLookThumbnailing
 
-struct PDFReaderView: View {
-    let pdf: PDFRef
+/// 打開檔案：PDF 用 PDFKit，其他檔案用系統的 QuickLook
+struct FileViewerView: View {
+    let file: FileRef
 
     var body: some View {
-        PDFKitView(url: pdf.url)
-            .ignoresSafeArea(edges: .bottom)
-            .navigationTitle(pdf.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    ShareLink(item: pdf.url)
-                }
+        Group {
+            if file.isPDF {
+                PDFKitView(url: file.url)
+            } else {
+                QuickLookView(url: file.url)
             }
+        }
+        .ignoresSafeArea(edges: .bottom)
+        .navigationTitle(file.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                ShareLink(item: file.url)
+            }
+        }
     }
 }
 
@@ -36,9 +45,40 @@ struct PDFKitView: UIViewRepresentable {
     }
 }
 
-struct PDFThumbnail: View {
+/// 照片、影片、md、Word、Excel… 都交給 QuickLook
+struct QuickLookView: UIViewControllerRepresentable {
     let url: URL
-    let modified: Date
+
+    func makeCoordinator() -> Coordinator { Coordinator(url: url) }
+
+    func makeUIViewController(context: Context) -> QLPreviewController {
+        let controller = QLPreviewController()
+        controller.dataSource = context.coordinator
+        return controller
+    }
+
+    func updateUIViewController(_ controller: QLPreviewController, context: Context) {
+        if context.coordinator.url != url {
+            context.coordinator.url = url
+            controller.reloadData()
+        }
+    }
+
+    final class Coordinator: NSObject, QLPreviewControllerDataSource {
+        var url: URL
+        init(url: URL) { self.url = url }
+
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+
+        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+            url as NSURL
+        }
+    }
+}
+
+/// 列表裡的縮圖：任何檔案都用 QuickLook 產生，失敗就顯示圖示
+struct FileThumbnail: View {
+    let file: FileRef
     @State private var image: UIImage?
 
     var body: some View {
@@ -47,16 +87,16 @@ struct PDFThumbnail: View {
             if let image {
                 Image(uiImage: image)
                     .resizable()
-                    .scaledToFit()
+                    .scaledToFill()
             } else {
-                Image(systemName: "doc.richtext")
+                Image(systemName: file.symbol)
                     .foregroundStyle(.secondary)
             }
         }
         .frame(width: 44, height: 58)
         .clipShape(RoundedRectangle(cornerRadius: 4))
-        .task(id: "\(url.path)|\(modified.timeIntervalSince1970)") {
-            image = await ThumbnailCache.shared.thumbnail(for: url, modified: modified)
+        .task(id: "\(file.url.path)|\(file.modified.timeIntervalSince1970)") {
+            image = await ThumbnailCache.shared.thumbnail(for: file.url, modified: file.modified)
         }
     }
 }
@@ -69,10 +109,11 @@ final class ThumbnailCache {
     func thumbnail(for url: URL, modified: Date) async -> UIImage? {
         let key = "\(url.path)|\(modified.timeIntervalSince1970)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
-        let image = await Task.detached(priority: .utility) { () -> UIImage? in
-            guard let page = PDFDocument(url: url)?.page(at: 0) else { return nil }
-            return page.thumbnail(of: CGSize(width: 132, height: 174), for: .mediaBox)
-        }.value
+        let request = QLThumbnailGenerator.Request(fileAt: url,
+                                                   size: CGSize(width: 88, height: 116),
+                                                   scale: 3,
+                                                   representationTypes: .thumbnail)
+        let image = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).uiImage
         if let image { cache.setObject(image, forKey: key) }
         return image
     }

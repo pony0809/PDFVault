@@ -3,7 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>NSFaceIDUsageDescription</key>
-	<string>用 Face ID 打開私人區的 PDF</string>
+	<string>用 Face ID 打開私人區的檔案</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>匯入照片後，可以選擇從「照片」App 刪除原檔</string>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
@@ -12,14 +14,15 @@
 	<array>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>PDF</string>
+			<string>所有檔案</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
 			<string>Alternate</string>
 			<key>LSItemContentTypes</key>
 			<array>
-				<string>com.adobe.pdf</string>
+				<string>public.data</string>
+				<string>public.content</string>
 			</array>
 		</dict>
 	</array>
