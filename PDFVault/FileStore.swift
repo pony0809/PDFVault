@@ -4,8 +4,67 @@ import Foundation
 /// Info.plist 開了 UIFileSharingEnabled + LSSupportsOpeningDocumentsInPlace，
 /// 所以 iPhone「檔案」App →「我的 iPhone」→「PDF 收納」看到的就是同一份內容。
 enum FileStore {
+    /// 共享區：Documents，「檔案」App 看得到
     static let root: URL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    /// 私人區：Application Support/Private，只有這個 App 看得到
+    static let privateRoot: URL = {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("Private", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }()
+    /// 從其他 App 分享進來時，iOS 會先把檔案放在 Documents/Inbox。
+    /// 這個資料夾歸系統管理，App 不能刪，所以不顯示，裡面的 PDF 會搬到最上層。
+    static let inbox: URL = root.appendingPathComponent("Inbox", isDirectory: true)
     private static var fm: FileManager { .default }
+
+    static func isInbox(_ url: URL) -> Bool {
+        isSameFolder(url, inbox)
+    }
+
+    static func isInside(_ url: URL, _ folder: URL) -> Bool {
+        let folderPath = folder.resolvingSymlinksInPath().path + "/"
+        return url.resolvingSymlinksInPath().path.hasPrefix(folderPath)
+    }
+
+    static func isPrivate(_ url: URL) -> Bool {
+        isSameFolder(url, privateRoot) || isInside(url, privateRoot)
+    }
+
+    /// 這個檔案或資料夾所屬區域的最上層
+    static func areaRoot(of url: URL) -> URL {
+        isPrivate(url) ? privateRoot : root
+    }
+
+    static func isAreaRoot(_ url: URL) -> Bool {
+        isSameFolder(url, root) || isSameFolder(url, privateRoot)
+    }
+
+    /// 在共享區與私人區之間搬移（放到另一區的最上層）
+    static func moveToOtherArea(_ url: URL) throws {
+        try move(url, to: isPrivate(url) ? root : privateRoot)
+    }
+
+    static func isInsideInbox(_ url: URL) -> Bool {
+        let inboxPath = inbox.resolvingSymlinksInPath().path + "/"
+        return url.resolvingSymlinksInPath().path.hasPrefix(inboxPath)
+    }
+
+    /// 把 Inbox 裡的 PDF 搬到最上層，回傳搬了幾個
+    @discardableResult
+    static func collectInbox() -> Int {
+        let urls = (try? fm.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil,
+                                                options: [.skipsHiddenFiles])) ?? []
+        var moved = 0
+        for url in urls where url.pathExtension.lowercased() == "pdf" {
+            let base = sanitize(url.deletingPathExtension().lastPathComponent)
+            let destination = uniqueURL(base: base.isEmpty ? "未命名" : base, ext: "pdf", in: root)
+            if (try? fm.moveItem(at: url, to: destination)) != nil {
+                moved += 1
+            }
+        }
+        return moved
+    }
 
     // MARK: - 讀取
 
@@ -19,6 +78,7 @@ enum FileStore {
         for url in urls {
             let values = try? url.resourceValues(forKeys: Set(keys))
             if values?.isDirectory == true {
+                if isInbox(url) { continue }
                 folders.append(FolderRef(url: url))
             } else if url.pathExtension.lowercased() == "pdf" {
                 pdfs.append(PDFRef(url: url,
@@ -42,12 +102,16 @@ enum FileStore {
         return count
     }
 
-    /// 所有資料夾（不含根目錄），給「搬移到…」用
-    static func allFolders() -> [FolderRef] {
-        guard let e = fm.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey],
+    /// 某一區裡所有資料夾（不含最上層），給「搬移到…」用
+    static func allFolders(in areaRoot: URL) -> [FolderRef] {
+        guard let e = fm.enumerator(at: areaRoot, includingPropertiesForKeys: [.isDirectoryKey],
                                     options: [.skipsHiddenFiles]) else { return [] }
         var result: [FolderRef] = []
         for case let url as URL in e {
+            if isInbox(url) {
+                e.skipDescendants()
+                continue
+            }
             if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
                 result.append(FolderRef(url: url))
             }
@@ -57,7 +121,7 @@ enum FileStore {
 
     /// 例如「工作 / 合約」
     static func displayPath(of url: URL) -> String {
-        let rootPath = root.resolvingSymlinksInPath().path
+        let rootPath = areaRoot(of: url).resolvingSymlinksInPath().path
         let path = url.resolvingSymlinksInPath().path
         guard path.hasPrefix(rootPath) else { return url.lastPathComponent }
         return String(path.dropFirst(rootPath.count))

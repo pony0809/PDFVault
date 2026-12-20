@@ -8,11 +8,12 @@ struct MoveSheet: View {
     @State private var folders: [FolderRef] = []
 
     private var currentFolder: URL { pdf.url.deletingLastPathComponent() }
+    private var areaRoot: URL { FileStore.areaRoot(of: pdf.url) }
 
     var body: some View {
         NavigationStack {
             List {
-                row(title: "最上層", icon: "tray", destination: FileStore.root)
+                row(title: FileStore.isPrivate(pdf.url) ? "私人（最上層）" : "共享（最上層）", icon: "tray", destination: areaRoot)
                 ForEach(folders) { folder in
                     row(title: FileStore.displayPath(of: folder.url), icon: "folder", destination: folder.url)
                 }
@@ -25,7 +26,7 @@ struct MoveSheet: View {
                 }
             }
             .onAppear {
-                folders = FileStore.allFolders().sorted {
+                folders = FileStore.allFolders(in: areaRoot).sorted {
                     FileStore.displayPath(of: $0.url).localizedStandardCompare(FileStore.displayPath(of: $1.url)) == .orderedAscending
                 }
             }

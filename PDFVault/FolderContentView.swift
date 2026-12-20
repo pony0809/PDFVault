@@ -20,7 +20,24 @@ struct FolderContentView: View {
     @State private var folderToDelete: FolderRef?
     @State private var errorMessage: String?
 
-    private var isRoot: Bool { FileStore.isSameFolder(folder, FileStore.root) }
+    private var isSharedRoot: Bool { FileStore.isSameFolder(folder, FileStore.root) }
+    private var isPrivateArea: Bool { FileStore.isPrivate(folder) }
+
+    private var title: String {
+        if isSharedRoot { return "共享" }
+        if FileStore.isSameFolder(folder, FileStore.privateRoot) { return "私人" }
+        return folder.lastPathComponent
+    }
+
+    /// 「移到私人」或「移到共享」
+    @ViewBuilder
+    private func areaButton(for url: URL) -> some View {
+        if isPrivateArea {
+            Button("移到共享", systemImage: "folder") { perform { try FileStore.moveToOtherArea(url) } }
+        } else {
+            Button("移到私人", systemImage: "lock") { perform { try FileStore.moveToOtherArea(url) } }
+        }
+    }
 
     var body: some View {
         List {
@@ -37,6 +54,7 @@ struct FolderContentView: View {
                         }
                         .contextMenu {
                             Button("重新命名", systemImage: "pencil") { startRename(.folder(sub)) }
+                            areaButton(for: sub.url)
                             Button("刪除", systemImage: "trash", role: .destructive) { folderToDelete = sub }
                         }
                         .swipeActions {
@@ -59,6 +77,7 @@ struct FolderContentView: View {
                     .contextMenu {
                         Button("重新命名", systemImage: "pencil") { startRename(.pdf(pdf)) }
                         Button("搬移到…", systemImage: "folder") { moveTarget = pdf }
+                        areaButton(for: pdf.url)
                         ShareLink(item: pdf.url) { Label("分享", systemImage: "square.and.arrow.up") }
                         Button("刪除", systemImage: "trash", role: .destructive) {
                             perform { try FileStore.delete(pdf.url) }
@@ -73,7 +92,7 @@ struct FolderContentView: View {
                 }
             }
         }
-        .navigationTitle(isRoot ? "我的 PDF" : folder.lastPathComponent)
+        .navigationTitle(title)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -89,6 +108,7 @@ struct FolderContentView: View {
         }
         .refreshable { reload() }
         .onAppear { reload() }
+        .onReceive(NotificationCenter.default.publisher(for: .pdfVaultDidChange)) { _ in reload() }
         .onChange(of: scenePhase) { _, phase in
             // 從「檔案」App 改完切回來時重新讀取
             if phase == .active { reload() }
@@ -134,6 +154,7 @@ struct FolderContentView: View {
     // MARK: - Actions
 
     private func reload() {
+        if isSharedRoot { FileStore.collectInbox() }
         let contents = FileStore.contents(of: folder)
         folders = contents.folders
         pdfs = contents.pdfs
